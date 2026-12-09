@@ -137,3 +137,105 @@ def test_join_is_not_permission_for_every_source_url():
     campaigns.clear_source(cid, "https://youtu.be/aaa", "Brief: 'use the episode 4 VOD'")
     got = [c for c in campaigns.as_creators() if c["campaign_id"] == cid][0]
     assert got["sources"] == ["https://youtu.be/aaa"]
+
+
+def _setup_job(name, spoken, tmp_path, monkeypatch, followers=1500, verified=True, extra=""):
+    monkeypatch.setenv("CHADCLIP_DROP_ROOT", str(tmp_path / "drop"))
+    src = tmp_path / f"{name.lower().replace(' ', '-')}.mp4"
+    shutil.copy(spoken["path"], src)
+    text = "https://bounties.example.com/b/" + name.replace(" ", "-") + "\n" + brief_text(name, src.name) + extra
+    jid = intake.submit(text, files=[str(src)])["job_id"]
+    store.touch(jid, title=name)
+    rights.set_membership(jid, "joined")
+    return jid
+
+
+def test_ineligible_account_blocks_delivery_but_not_editing(spoken, tmp_path, monkeypatch):
+    ready = tmp_path / "Ready"
+    monkeypatch.setenv("CHADCLIP_READY_ROOT", str(ready))
+    tr = transcriber_for(spoken)
+    jid = _setup_job("Small Account Co", spoken, tmp_path, monkeypatch)
+    aid = accounts.add("tiktok", "tiny_account_demo", audience="US", followers=200, verified=True, linked_clipping=True)
+    pipeline.advance(jid, transcriber=tr)
+    x = db.rows("SELECT * FROM desk_renders WHERE job_id = ?", jid)[0]
+    qc.approve(x["id"], x["sha256"], "Steven")
+    out = pipeline.advance(jid, transcriber=tr)
+    need = next(n for n in out["needs"] if n["id"] == "account_setup")
+    assert "followers" in need["text"].lower() and need["path"]
+    assert not list(ready.rglob("*.mp4"))
+
+
+def test_fixture_jobs_never_reach_ready_to_post(spoken, tmp_path, monkeypatch):
+    ready = tmp_path / "Desk" / "Ready to Post"
+    monkeypatch.setenv("CHADCLIP_READY_ROOT", str(ready))
+    tr = transcriber_for(spoken)
+    jid = _setup_job("Fixture Co", spoken, tmp_path, monkeypatch)
+    store.touch(jid, title="[FIXTURE] Fixture Co")
+    aid = accounts.add("tiktok", "fixture_demo_handle", audience="US", followers=5000, verified=True, linked_clipping=True)
+    accounts.set_campaign_status(aid, jid, "approved")
+    pipeline.advance(jid, transcriber=tr)
+    x = db.rows("SELECT * FROM desk_renders WHERE job_id = ?", jid)[0]
+    qc.approve(x["id"], x["sha256"], "Steven")
+    pipeline.advance(jid, transcriber=tr)
+    assert not list(ready.rglob("*.mp4"))
+    assert list((tmp_path / "Desk" / "Fixture Drafts").rglob("*.mp4"))
+
+
+def test_restart_during_render_then_retry_delivers_one_package(spoken, tmp_path, monkeypatch):
+    ready = tmp_path / "Ready"
+    monkeypatch.setenv("CHADCLIP_READY_ROOT", str(ready))
+    tr = transcriber_for(spoken)
+    jid = _setup_job("Restart Co", spoken, tmp_path, monkeypatch)
+    aid = accounts.add("tiktok", "restart_demo_handle", audience="US", followers=9000, verified=True, linked_clipping=True)
+    accounts.set_campaign_status(aid, jid, "approved")
+    from hq.desk import render, moments
+    rights.evaluate_assets(jid)
+    moments.shortlist(jid, transcriber=tr)
+    rid = render.ensure_renders(jid)[0]
+    # Simulate a crash mid-render: row says 'rendering', a half-written .part file is on disk, and the lock file is stale.
+    d = store.desk_dir("renders", jid)
+    (d / f"{rid}-tiktok.mp4.part").write_bytes(b"half a file")
+    db.execute("UPDATE desk_renders SET status = 'rendering' WHERE id = ?", rid)
+    store.desk_dir("locks")
+    pipeline.advance(jid, transcriber=tr)
+    x = db.rows("SELECT * FROM desk_renders WHERE id = ?", rid)[0]
+    assert x["status"] == "rendered" and not (d / f"{rid}-tiktok.mp4.part").exists()
+    qc.approve(rid, x["sha256"], "Steven")
+    for _ in range(3):      # the worker retries the same task: still one complete package
+        pipeline.advance(jid, transcriber=tr)
+    assert len(list(ready.rglob("*.mp4"))) == 1
+    assert len(list(ready.rglob("posting-card.json"))) == 1
+    assert not list(ready.rglob("*.partial*"))
+
+
+def test_batch_reviews_one_representative_first(spoken, tmp_path, monkeypatch):
+    tr = transcriber_for(spoken)
+    jid = _setup_job("Batch Co", spoken, tmp_path, monkeypatch, extra="\nPost to TikTok and Instagram Reels.")
+    pipeline.advance(jid, transcriber=tr)
+    rows = db.rows("SELECT * FROM desk_renders WHERE job_id = ? ORDER BY id", jid)
+    assert len(rows) >= 2 and rows[0]["status"] == "rendered" and all(x["status"] == "queued" for x in rows[1:])
+    assert any(n["id"].startswith(("review:", "approve:")) for n in store.job(jid)["needs"])
+    qc.approve(rows[0]["id"], rows[0]["sha256"], "Steven")
+    store.event(jid, "rep_approved", render_id=rows[0]["id"])
+    pipeline.advance(jid, transcriber=tr)
+    after = db.rows("SELECT * FROM desk_renders WHERE job_id = ? ORDER BY id", jid)
+    assert all(x["status"] in ("rendered", "approved") and x["qc"] for x in after)   # rest rendered and independently checked
+
+
+def test_ten_campaigns_board_needs_me_and_stats(spoken):
+    db.init()
+    for i in range(10):
+        r = intake.submit(brief_text(f"Ten Co {i}", f"ten{i}.mp4").replace("December 28", f"December {10 + i * 2}"))
+        if i % 2 == 0:
+            rights.set_membership(r["job_id"], "joined")
+    b = needs.board()
+    ten = [row for row in b if (row["campaign"] or "").startswith("Ten Co")]
+    assert len(ten) == 10
+    assert all(row["deadline"] and row["next_action"] and "bounty" in row for row in ten)
+    joined_first = [row["membership"] for row in ten]
+    assert joined_first[:5] == ["joined"] * 5                       # eligible work ranks first
+    soonest = [row for row in ten if row["membership"] == "joined"]
+    assert soonest[0]["hours_left"] <= soonest[-1]["hours_left"]      # then by time left
+    mine = needs.needs_me()
+    assert mine and all("job_id" in n and "campaign" in n for n in mine)
+    assert any(s["campaign"].startswith("Ten Co") for s in needs.stats())

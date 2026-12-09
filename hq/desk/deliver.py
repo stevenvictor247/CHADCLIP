@@ -64,8 +64,9 @@ def build_card(render: dict, j: dict, b: dict, handle: str) -> dict:
     val = lambda n: briefmod.value(b, n)
     disc = val("disclosure")
     wants_disc = bool(disc) and not re.search(r"\bno disclosure\b", disc, re.I)
-    plain = sorted(set(re.findall(r"#\w+", disc or "")), key=(disc or "").index) if wants_disc else []
-    tags = list(val("required_tags") or [])
+    plain = [t for t in dict.fromkeys(re.findall(r"#\w+", disc or ""))] if wants_disc else []
+    plain = [t for t in plain if t.lower() not in {x.lower() for x in (val("required_tags") or [])}]
+    tags = list(dict.fromkeys(val("required_tags") or []))
     label_name, label_how = DISCLOSURE_LABELS[plat]
     cand = store.one("SELECT hook FROM desk_candidates WHERE id = ?", render["candidate_id"]) or {}
     caption = " ".join(x for x in [(cand.get("hook") or "").strip()] + [t for t in tags + plain if t] if x)

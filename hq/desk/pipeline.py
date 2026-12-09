@@ -181,6 +181,15 @@ def _step(job_id: int, transcriber=None) -> bool:
         _need_once(job_id, "no_moments", "moments", "Moments were found but none is safe to cut (misleading-cut flags). Review the shortlist.")
         return False
 
+    # The same moment used in another campaign or account: say so before it ships twice.
+    for c in cands:
+        for f in store.jl(c["flags"], []):
+            if str(f).startswith("overlap:") and c["status"] == "picked":
+                other = str(f).split(":", 1)[1]
+                _need_once(job_id, f"overlap:{c['id']}", "overlap",
+                           f"Candidate {c['start_s']:.0f}-{c['end_s']:.0f}s is already used in job #{other}. Posting the same cut from "
+                           f"two accounts or campaigns can break their duplicate-content rules: pick different footage or confirm it is fine.")
+
     # Renders: make rows, render the representative first when there is a batch.
     ids = render.ensure_renders(job_id)
     rows = db.rows("SELECT * FROM desk_renders WHERE job_id = ? AND brief_rev = ? ORDER BY id", job_id, j["rev"])
@@ -254,7 +263,12 @@ def _qc_and_continue(job_id, rows, qc, render) -> bool:
         store.clear_need(job_id, f"review:{x['id']}")
         if not accounts_ok(job_id):
             return False
-        deliver.deliver(x["id"])
+        try:
+            deliver.deliver(x["id"])
+        except ValueError as e:
+            if "fixture" not in str(e):
+                raise
+            deliver.deliver(x["id"], allow_fixture=True)   # drafts and fixtures stay outside Ready to Post
         changed = True
     if changed:
         return True
@@ -298,5 +312,5 @@ def accounts_ok(job_id: int) -> bool:
     kit = accounts.setup_kit(plats[0], audience=aud, job_id=job_id)
     why = "; ".join(f"{i['account']['handle']}: {', '.join(i['reasons'])}" for i in m["ineligible"]) or "no account yet"
     _need_once(job_id, "account_setup", "account", f"No eligible handle ({why}). Setup kit ready; you finish signup, 2FA and ownership verification.",
-               path=kit.get("path") if isinstance(kit, dict) else None)
+               path=kit.get("kit_path") if isinstance(kit, dict) else None)
     return False
