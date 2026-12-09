@@ -134,7 +134,7 @@ def test_ass_has_one_accent_colour_and_one_position(tmp_path):
     pl = treatments.plan(words, 0, 4, make_brief(), ["speaker:Max"], 1280, 720)
     p = tmp_path / "c.ass"
     n = treatments.write_ass(pl, 4, p)
-    text = p.read_text()
+    text = p.read_text(encoding="utf-8")
     assert n == len(pl["events"]) and text.count(treatments.ACCENT) == n
     assert "\\pos" not in text and "\\an" not in text          # one style-level position for every phrase
 

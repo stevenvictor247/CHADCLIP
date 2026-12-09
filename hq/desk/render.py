@@ -62,7 +62,7 @@ def _cached_words(asset: dict) -> list[dict]:
     """Words from the cached transcript for this source (moments.transcript_for reads the same cache)."""
     f = store.desk_dir("transcripts") / f"{asset['sha256']}.json"
     try:
-        return json.loads(f.read_text()).get("words", [])
+        return json.loads(f.read_text(encoding="utf-8")).get("words", [])
     except (OSError, ValueError):
         return []
 
@@ -197,7 +197,7 @@ def _ffmpeg(src: str, start: float, end: float, out: Path, ass: Path | None, has
 
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
