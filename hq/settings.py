@@ -56,6 +56,8 @@ GROUPS = [
     ("chad", "🎬", "Chad (clips and posting)", "How many posts a day, approval, practice mode, and your TikTok, Instagram, YouTube and Twitch accounts.",
      ("HQ_MODEL_CHAD", "HQ_MAX_POSTS_PER_DAY", "HQ_MAX_CLIPS_PER_DAY", "HQ_POST_GAP_MINUTES", "HQ_REQUIRE_APPROVAL", "HQ_PRACTICE_POSTING", "HQ_WHISPER_MODEL",
       "HQ_PUBLIC_BASE_URL"), ("IG_", "TIKTOK_", "TWITCH_", "POSTIZ_")),
+    ("desk", "🎞️", "Campaign Desk publishing", "Keys for the Instagram, X and Buffer publishers. Per-account tokens are saved by the connect buttons, not here.",
+     ("X_CLIENT_ID", "X_CLIENT_SECRET", "X_REDIRECT_URI", "X_MONTHLY_CAP_USD", "BUFFER_TOKEN", "HQ_MEDIA_SIGNING_KEY", "HQ_BUFFER_API", "HQ_BUFFER_UPLOADS", "HQ_IG_LOGIN_GRAPH_API"), ()),
     ("pitch", "✉️", "Pitch (finding clients)", "Your Gmail for sending, and the pitch wording and limits.",
      ("HQ_MODEL_PITCH",), ("PITCH_",)),
     ("scout", "🔭", "Scout (finding campaigns)", "Where Scout looks and how picky it is.", ("HQ_MODEL_SCOUT",), ("SCOUT_",)),

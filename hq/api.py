@@ -58,7 +58,7 @@ async def guard(request: Request, call_next):
     - without HQ_PASSWORD, only requests addressed to this computer by name are answered;
     - anything that changes something (approve, post, send, save) must come from HQ's own pages, which add an X-HQ
       header that other websites can't send. Without this a web page could quietly press Approve on a pitch email."""
-    if not PASSWORD and _host(request) not in LOCAL_HOSTS:
+    if not PASSWORD and _host(request) not in LOCAL_HOSTS and not request.url.path.startswith("/desk/media/"):
         return JSONResponse({"detail": "HQ only answers this computer. Set HQ_PASSWORD to open it from others."},
                             status_code=403)
     if (request.method in CHANGES and request.url.path.startswith("/api/")
@@ -81,7 +81,7 @@ def _note_steven(request: Request) -> None:
 async def require_login(request: Request, call_next):
     """With HQ_PASSWORD set, every page except the login page needs the session cookie."""
     # /sample/<secret> is the private link in a pitch email: the unguessable token is the key, so streamers need no login.
-    if request.url.path in ("/login", "/logout") or request.url.path.startswith("/sample/"):
+    if request.url.path in ("/login", "/logout") or request.url.path.startswith(("/sample/", "/desk/media/", "/desk/x/callback")):
         return await call_next(request)
     if not PASSWORD or hmac.compare_digest(request.cookies.get(SESSION_COOKIE, ""), _session_token()):
         _note_steven(request)
@@ -169,6 +169,40 @@ def _tally_summary() -> dict:
 def _startup():
     db.init()
     update.check_in_background()
+    from .desk import executor
+    executor.recover(startup=True)   # settle anything a previous process left mid-publish; only the lock holder acts
+
+
+@app.get("/desk/x/callback")
+def desk_x_callback(code: str = "", state: str = "", error: str = ""):
+    """X redirects here after Steven signs in. The tokens are saved only if the signed-in account is the roster handle."""
+    from fastapi.responses import HTMLResponse
+    from .desk import executor, publishing
+    from .desk.publishers import PreSendError, x as xpub
+    pending = desk_api._X_PENDING.pop(state, None)
+    if error or not code or not pending:
+        return HTMLResponse("<h3>X sign-in was not completed.</h3><p>Start again from CHADCLIP.</p>", status_code=400)
+    aid, handle, verifier = pending
+    try:
+        who = xpub.XPublisher().exchange_code(handle, code, verifier)
+    except PreSendError as e:
+        return HTMLResponse(f"<h3>Not connected.</h3><p>{str(e)[:300]}</p>", status_code=400)
+    executor.assign_publisher(aid, "x_api")
+    publishing.set_route(aid, channel_id=str((who or {}).get("user_id") or "") or None, method="public_direct")
+    db.execute("UPDATE desk_accounts SET verified = 1 WHERE id = ?", aid)
+    db.log("Steven", f"Connected X @{handle}")
+    return HTMLResponse(f"<h3>Connected X @{handle}.</h3><p>You can close this tab.</p>")
+
+
+@app.get("/desk/media/{token}.mp4")
+def desk_media(token: str):
+    """The approved export, for providers that fetch media by URL. The signed token is the key: it expires and is bound to the
+    exact file's SHA-256, so a changed or fixture file is never served."""
+    from .desk import media_url
+    path = media_url.resolve(token)
+    if not path:
+        raise HTTPException(404, "This link has expired")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
 
 
 @app.get("/sample/{token}")
@@ -668,17 +702,29 @@ def tiktok_disconnect(request: Request):
 
 class InstagramIn(BaseModel):
     token: str
+    handle: str | None = None       # connect exactly this roster handle (several accounts can be connected side by side)
+    ig_user_id: str | None = None   # for the Instagram Login route
 
 
 @app.post("/api/instagram/connect")
 def instagram_connect(body: InstagramIn, request: Request):
     _from_hq_page(request)
     try:
-        message = instagram_auth.connect(body.token)
+        result = instagram_auth.connect(body.token, body.handle, body.ig_user_id)
     except instagram_auth.InstagramError as e:
         raise HTTPException(400, str(e))
+    if isinstance(result, dict):    # per-handle: record the verified identity and the publisher in the Campaign Desk
+        from .desk import executor, publishing
+        row = db.rows("SELECT id FROM desk_accounts WHERE platform = 'instagram' AND LOWER(handle) = LOWER(?)", result["handle"])
+        if not row:
+            raise HTTPException(400, f"@{result['handle']} is not in the roster. Import the roster first.")
+        executor.assign_publisher(row[0]["id"], "instagram_graph")
+        publishing.set_route(row[0]["id"], channel_id=result["ig_user_id"], method="public_direct")
+        db.execute("UPDATE desk_accounts SET verified = 1 WHERE id = ?", row[0]["id"])
+        db.log("Steven", f"Connected Instagram @{result['handle']}")
+        return {"message": f"Instagram @{result['handle']} connected via {result['route']}.", **instagram_auth.status()}
     db.log("Steven", "Connected Instagram")
-    return {"message": message, **instagram_auth.status()}
+    return {"message": result, **instagram_auth.status()}
 
 
 @app.post("/api/instagram/disconnect")

@@ -282,9 +282,52 @@ def _qc_and_continue(job_id, rows, qc, render) -> bool:
                 raise
             deliver.deliver(x["id"], allow_fixture=True)   # drafts and fixtures stay outside Ready to Post
         changed = True
+    delivered = db.rows("SELECT * FROM desk_renders WHERE job_id = ? AND status = 'delivered'", job_id)
+    for x in delivered:
+        if _publish(job_id, x):
+            changed = True
     if changed:
         return True
     _set(job_id, "review" if ready else store.job(job_id)["stage"])
+    return False
+
+
+def _media_url_for(path: str):
+    """A function giving providers that fetch media an expiring, file-bound URL (None if that module is not available)."""
+    try:
+        from . import media_url
+    except ImportError:
+        return None
+    return lambda: media_url.public_url(media_url.issue(path)[0])
+
+
+def _publish(job_id: int, x: dict) -> bool:
+    """Send one delivered render to its best eligible, ready destination through the executor. True if anything changed.
+
+    One handle per clip: the same cut is never spread across several accounts. Standing authorization covers handles whose
+    permission is 'approved'; drafts-only, paused or unconnected handles keep the finished package and say what is missing."""
+    from . import accounts, executor
+    if db.rows("SELECT 1 FROM desk_publish_jobs WHERE render_id = ? AND status != 'failed'", x["id"]):
+        return False
+    j = store.job(job_id)
+    assets = db.rows("SELECT * FROM desk_assets WHERE job_id = ?", job_id)
+    from . import deliver
+    if deliver._is_fixture(j, assets):
+        return False
+    m = accounts.match(job_id)
+    cands = [a for a in m["eligible"] if a["platform"] == x["platform"]]
+    blocked = []
+    for a in cands:
+        why = executor.precheck(x["id"], a["id"])
+        if not why:
+            r = executor.publish_render(x["id"], a["id"], media_url=_media_url_for(x["delivered_path"] and x["path"]))
+            if r["state"] == "needs_steven":
+                _need_once(job_id, f"publish:{x['id']}", "publish", f"@{a['handle']}: {r['note']}", path=x["delivered_path"])
+            return True
+        blocked.append(f"@{a['handle']}: {'; '.join(why)}")
+    if blocked:
+        _need_once(job_id, f"publish:{x['id']}", "publish",
+                   "Not published yet. " + " | ".join(blocked) + " The finished package is in Ready to Post.", path=x["delivered_path"])
     return False
 
 

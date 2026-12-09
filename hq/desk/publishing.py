@@ -17,7 +17,7 @@ from . import accounts, store
 
 METHODS = ("public_direct", "inbox_draft", "manual", "disconnected")
 PERMISSIONS = ("approved", "drafts", "paused")
-PUBLISHERS = ("metricool", "postiz", "tiktok_api", "manual")
+PUBLISHERS = ("instagram_graph", "x_api", "buffer", "metricool", "manual")
 _PLATFORM_NAMES = {"tiktok": "tiktok", "instagram": "instagram", "x": "x", "twitter": "x", "youtube": "youtube"}
 
 
@@ -120,8 +120,10 @@ def set_route(account_id: int, publisher=None, channel_id=None, method=None, per
         raise ValueError(f"method must be one of {', '.join(METHODS)}")
     if permission and permission not in PERMISSIONS:
         raise ValueError(f"permission must be one of {', '.join(PERMISSIONS)}")
-    if publisher and publisher not in PUBLISHERS:
-        raise ValueError(f"publisher must be one of {', '.join(PUBLISHERS)}")
+    from . import publishers as _p
+    allowed = sorted(set(PUBLISHERS) | set(_p.names()))
+    if publisher and publisher not in allowed:
+        raise ValueError(f"publisher must be one of {', '.join(allowed)}")
     db.execute("UPDATE desk_accounts SET publisher = COALESCE(?, publisher), channel_id = COALESCE(?, channel_id), "
                "method = COALESCE(?, method), permission = COALESCE(?, permission), profile_url = COALESCE(?, profile_url), "
                "label = COALESCE(?, label), checked_at = ? WHERE id = ?",
