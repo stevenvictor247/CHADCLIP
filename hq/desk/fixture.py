@@ -57,7 +57,7 @@ def make_spoken_fixture(dir, seconds: int = 75) -> dict:
     has_say = shutil.which("say") is not None
     spoke = has_say
     pause = d / "pause.wav"
-    _run("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=mono", "-t", PAUSE_S, pause)
+    _run("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", PAUSE_S, pause)
 
     parts, words, segments, t, i = [], [], [], 0.0, 0
     while t < seconds:

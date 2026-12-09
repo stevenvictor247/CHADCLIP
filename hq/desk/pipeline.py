@@ -7,7 +7,6 @@ A hold or a missing thing stops only that job; every other job keeps moving.
 import fcntl
 import os
 import re
-import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -110,7 +109,7 @@ def _need_once(job_id, need_id, kind, text, **kw):
 
 def _step(job_id: int, transcriber=None) -> bool:
     """One move. True means something changed and another step may help."""
-    from . import accounts, deliver, moments, qc, render
+    from . import moments, qc, render
     j = store.job(job_id)
     r = store.revision(job_id)
     b = r["brief"]
@@ -191,7 +190,7 @@ def _step(job_id: int, transcriber=None) -> bool:
                            f"two accounts or campaigns can break their duplicate-content rules: pick different footage or confirm it is fine.")
 
     # Renders: make rows, render the representative first when there is a batch.
-    ids = render.ensure_renders(job_id)
+    render.ensure_renders(job_id)
     rows = db.rows("SELECT * FROM desk_renders WHERE job_id = ? AND brief_rev = ? ORDER BY id", job_id, j["rev"])
     if not rows:
         return False
@@ -226,8 +225,7 @@ def _rep_approved(job_id: int) -> bool:
 
 
 def _qc_and_continue(job_id, rows, qc, render) -> bool:
-    from . import accounts, deliver
-    j = store.job(job_id)
+    from . import deliver
     changed = False
     for x in rows:
         if x["status"] == "rendered" and not x["qc"]:
@@ -300,7 +298,6 @@ def accounts_ok(job_id: int) -> bool:
     """A handle must be eligible before anything lands in Ready to Post. Otherwise prepare a setup kit."""
     from . import accounts
     m = accounts.match(job_id)
-    j = store.job(job_id)
     if m["eligible"]:
         best = m.get("best") or m["eligible"][0]
         store.touch(job_id, handle=best["handle"])

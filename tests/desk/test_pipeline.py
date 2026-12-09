@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from hq import db
-from hq.desk import deliver, accounts, intake, needs, pipeline, qc, rights, store, tracker
+from hq.desk import accounts, intake, needs, pipeline, qc, rights, store, tracker
 from hq.desk.fixture import make_spoken_fixture
 
 

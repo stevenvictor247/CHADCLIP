@@ -73,7 +73,7 @@ def test_ledger_records_and_budget_stops_scheduled_work(monkeypatch):
     from hq import worker
     state = {}
     from hq.config import ETSY_AGENTS
-    free = "('Sweep', 'Tally', 'Gate', 'Trim', " + ", ".join(f"'{a}'" for a in ETSY_AGENTS) + ")"
+    free = "('Sweep', 'Tally', 'Gate', 'Trim', 'Desk', " + ", ".join(f"'{a}'" for a in ETSY_AGENTS) + ")"
     queued = db.rows(f"SELECT COUNT(*) n FROM tasks WHERE agent NOT IN {free}")[0]["n"]
     worker.queue_scheduled(state)
     # Sweep, Tally, Gate and Trim cost no Claude money, so they keep working; everyone else waits.

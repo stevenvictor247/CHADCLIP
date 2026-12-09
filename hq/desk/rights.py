@@ -23,7 +23,6 @@ def _text(job_id: int) -> str:
 
 def holds(job_id: int) -> list[dict]:
     """Reasons this job must not be edited or posted: [{code, text, scope, platform?}]. Acknowledged ones are dropped."""
-    j = store.job(job_id)
     r = store.revision(job_id)
     b = r["brief"]
     out = []

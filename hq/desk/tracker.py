@@ -117,12 +117,12 @@ def submission_status(job_id: int, now: str | None = None) -> list[dict]:
     for p in posts:
         r = store.one("SELECT * FROM desk_renders WHERE id = ?", p["render_id"]) if p["render_id"] else None
         b = _brief(r) if r else store.revision(job_id, j["rev"])["brief"]
-        mine = lambda e: e["render_id"] in (p["render_id"], None) or False
+        mine = lambda e, p=p: e["render_id"] in (p["render_id"], None) or False
         kinds = {e["kind"] for e in events if mine(e) and e["kind"] in ("submitted", "accepted")}
         state = "accepted" if "accepted" in kinds else "submitted" if "submitted" in kinds else "posted"
         submit_by = briefmod.submission_deadline(p["at"], b)
         hours = round((datetime.fromisoformat(submit_by) - now_dt).total_seconds() / 3600, 1) if submit_by else None
-        attributed = lambda k: sum(e["amount"] or 0 for e in events if e["kind"] == k and
+        attributed = lambda k, p=p: sum(e["amount"] or 0 for e in events if e["kind"] == k and
                                    (e["render_id"] == p["render_id"] or (e["render_id"] is None and len(posts) == 1)))
         out.append({"render_id": p["render_id"], "platform": platform_of_url(p["url"]), "url": p["url"], "posted_at": p["at"],
                     "submit_by": submit_by, "hours_left": hours, "state": state,

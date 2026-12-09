@@ -18,7 +18,7 @@ def long_transcript(hot=(), after=None, total=2400):
     segs = [{"start": float(t), "end": float(t + 5), "text": f"We walked around block number {t} for a while."}
             for t in range(0, total, 5)]
     for h in hot:
-        for k, s in enumerate(segs):
+        for _k, s in enumerate(segs):
             if h <= s["start"] < h + 40:
                 n = int((s["start"] - h) // 5)
                 s["text"] = {0: "Why does nobody talk about the Quokka rescue plan?",

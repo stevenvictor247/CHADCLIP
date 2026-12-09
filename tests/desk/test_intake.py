@@ -20,6 +20,12 @@ def setup_module(_):
     db.init()
 
 
+def teardown_module(_):
+    # the Scout inbox route queues Scout/Desk work in the shared test database: leave it as other test files expect
+    for table in ("tasks", "scout_inbox", "scout_seen", "campaigns"):
+        db.execute(f"DELETE FROM {table}")
+
+
 def test_new_then_duplicate_reopens():
     a = intake.submit(BRIEF)
     assert a["created"] and a["rev"] == 1

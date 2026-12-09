@@ -1,6 +1,5 @@
 """What Steven sees: the job board, one Needs Me list, priority, and per-campaign results."""
 
-import json
 from datetime import datetime, timezone
 
 from .. import db
