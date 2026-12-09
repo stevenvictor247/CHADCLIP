@@ -19,7 +19,7 @@ FIELDS = (
 CRITICAL = ("platforms", "sources", "disclosure", "deadline")
 
 PLATFORM_WORDS = {"tiktok": "tiktok", "tik tok": "tiktok", "instagram": "instagram", "reels": "instagram",
-                  "youtube": "youtube", "shorts": "youtube", "x.com": "x", "twitter": "x"}
+                  "youtube": "youtube", "shorts": "youtube", "x.com": "x", "twitter": "x", "on x": "x"}
 TZ_ABBR = {"UTC": "UTC", "GMT": "UTC", "EST": "America/New_York", "EDT": "America/New_York", "ET": "America/New_York",
            "CST": "America/Chicago", "CDT": "America/Chicago", "CT": "America/Chicago", "MST": "America/Denver",
            "MDT": "America/Denver", "MT": "America/Denver", "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles",
@@ -142,7 +142,7 @@ def extract(text: str, urls: list[str] | None = None) -> dict:
         if re.search(r"\b(not|no|don't|do not|never|except|without)\b[^.]{0,40}\b(tiktok|instagram|reels|youtube|shorts)\b", s, re.I):
             continue
         for w, p in PLATFORM_WORDS.items():
-            if w in s.lower() and p not in plats and p != "x":
+            if w in s.lower() and p not in plats:
                 plats.append(p)
     f["platforms"] = _field(plats, pq)
 

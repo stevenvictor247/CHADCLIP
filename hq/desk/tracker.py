@@ -13,6 +13,7 @@ EARN_KINDS = ("earned_est", "paid")
 _URLS = {
     "tiktok": [r"https://(?:www\.)?tiktok\.com/@[\w.\-]+/video/\d+", r"https://(?:vm|vt)\.tiktok\.com/[\w\-]{5,}/?", r"https://(?:www\.)?tiktok\.com/t/[\w\-]{5,}/?"],
     "instagram": [r"https://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:reels?|p|tv)/[\w\-]+/?"],
+    "x": [r"https://(?:www\.)?(?:x|twitter)\.com/\w{1,15}/status/\d+"],
     "youtube": [r"https://(?:www\.|m\.)?youtube\.com/shorts/[\w\-]{6,}", r"https://(?:www\.|m\.)?youtube\.com/watch\?(?:[^#\s]*&)?v=[\w\-]{6,}[^#\s]*",
                 r"https://youtu\.be/[\w\-]{6,}"],
 }

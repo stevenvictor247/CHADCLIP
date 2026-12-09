@@ -23,7 +23,9 @@ DISCLOSURE_LABELS = {
     "youtube": ("Includes paid promotion", "In the upload details choose \"Altered content/Paid promotion\" and tick "
                 "\"Includes paid promotion\"."),
 }
+DISCLOSURE_LABELS["x"] = ("Plain-text disclosure", "X has no paid-partnership toggle: keep #ad (or the brief's exact wording) in the post text.")
 SOUND_NATIVE = {
+    "x": "X has no in-app sound library: post the video exactly as exported.",
     "tiktok": "Add a sound from TikTok's Commercial Music Library inside the app.",
     "instagram": "Add audio from Instagram's music library for business accounts inside the app.",
     "youtube": "Add a track from the YouTube Audio Library inside YouTube.",

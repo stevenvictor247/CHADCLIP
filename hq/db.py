@@ -453,6 +453,7 @@ def init():
         c.executescript(SCHEMA)
         from .desk import store as _desk   # Campaign Desk tables
         c.executescript(_desk.SCHEMA)
+        _desk.migrate(c)
         # Databases made before these columns existed get them added in place.
         have = {r["name"] for r in c.execute("PRAGMA table_info(clips)")}
         for col, kind in (("captioned", "INTEGER"), ("boss_note", "TEXT"), ("campaign_id", "INTEGER"),

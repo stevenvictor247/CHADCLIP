@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import db
-from .desk import accounts, brief as briefmod, intake, needs, pipeline, qc, rights, store, tracker
+from .desk import accounts, brief as briefmod, intake, needs, pipeline, publishing, qc, rights, store, tracker
 
 router = APIRouter(prefix="/api/desk")
 STATIC = Path(__file__).parent / "static"
@@ -307,3 +307,42 @@ def setup_kit(job_id: int, request: Request):
 @router.get("/panel.js")
 def panel_js():
     return FileResponse(STATIC / "desk-panel.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/publish/capabilities")
+def publish_capabilities():
+    return {"accounts": publishing.capabilities()}
+
+
+class RosterIn(BaseModel):
+    path: str = "~/Desktop/CHADCLIP/CHADCLIP Account Roster.docx"
+
+
+@router.post("/roster/import")
+def roster_import(body: RosterIn, request: Request):
+    _hq(request)
+    p = Path(body.path).expanduser()
+    if not p.is_file() or p.suffix.lower() != ".docx":
+        raise HTTPException(400, "Give the path of the roster .docx")
+    ids = _guard(publishing.import_roster, p)
+    return {"imported": len(ids), "accounts": publishing.capabilities()}
+
+
+class RouteIn(BaseModel):
+    publisher: str | None = None
+    channel_id: str | None = None
+    method: str | None = None
+    permission: str | None = None
+
+
+@router.post("/accounts/{account_id}/route")
+def account_route(account_id: int, body: RouteIn, request: Request):
+    _hq(request)
+    _guard(publishing.set_route, account_id, body.publisher, body.channel_id, body.method, body.permission)
+    return {"account": publishing.capability(accounts.get(account_id))}
+
+
+@router.get("/job/{job_id}/result")
+def job_result(job_id: int):
+    _job(job_id)
+    return {**publishing.result(job_id), "text": publishing.format_result(job_id)}

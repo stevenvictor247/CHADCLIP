@@ -9,7 +9,7 @@ from .. import db
 from . import brief as briefmod
 from . import store
 
-PLATFORMS = ("tiktok", "instagram", "youtube")
+PLATFORMS = ("tiktok", "instagram", "youtube", "x")
 COUNTRY_ALIASES = {"us": "us", "usa": "us", "united states": "us", "uk": "uk", "united kingdom": "uk",
                    "canada": "ca", "australia": "au"}
 # Account-job statuses. 'used' means approved and already posted from for this job (counts toward account caps).
@@ -19,6 +19,7 @@ FLAGS = ("audience", "followers", "verified", "linked_clipping", "notes", "handl
 _SIGNUP = {
     "tiktok": ("https://www.tiktok.com/signup", r"[A-Za-z0-9_.]{2,24}", "2 to 24 characters: letters, numbers, underscores, periods; cannot end with a period"),
     "instagram": ("https://www.instagram.com/accounts/emailsignup/", r"[A-Za-z0-9_.]{1,30}", "1 to 30 characters: letters, numbers, periods, underscores"),
+    "x": ("https://x.com/i/flow/signup", r"[A-Za-z0-9_]{4,15}", "4 to 15 characters: letters, numbers, underscores"),
     "youtube": ("https://www.youtube.com/create_channel", r"[A-Za-z0-9_.\-]{3,30}", "3 to 30 characters: letters, numbers, underscores, hyphens, periods"),
 }
 
