@@ -1,6 +1,5 @@
 """The executor's failure modes, through the normal entry point: one publish per clip and account, holds after doubt, no secrets."""
 
-import fcntl
 import json
 import os
 
@@ -164,7 +163,9 @@ def test_job_without_provider_id_stays_held_after_restart():
     assert CALLS["publish"] == 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the test holds the lock with fcntl; the Windows path uses msvcrt")
 def test_second_instance_cannot_publish(tmp_path, monkeypatch):
+    import fcntl
     from hq.config import DATA_DIR
     held = open(os.path.join(DATA_DIR, "publishing.lock"), "a+b")
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)                    # "another process" holds the lock

@@ -7,7 +7,7 @@ or provider is used, until reconcile() reads the provider and settles it. Only t
 so a restart or a second instance can never send the same job twice.
 """
 
-import fcntl
+import os
 import time
 from pathlib import Path
 
@@ -29,7 +29,13 @@ def leader() -> bool:
         return True
     f = open(Path(DATA_DIR) / "publishing.lock", "a+b")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         f.close()
         return False
