@@ -25,6 +25,7 @@ PLATFORMS = {
     "tiktok": {"w": W, "h": H, "max_s": 180, "label": "TikTok"},
     "instagram": {"w": W, "h": H, "max_s": 90, "label": "Instagram Reels"},
     "youtube": {"w": W, "h": H, "max_s": 60, "label": "YouTube Shorts"},
+    "x": {"w": W, "h": H, "max_s": 140, "label": "X"},
 }
 
 

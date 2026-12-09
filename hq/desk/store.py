@@ -113,13 +113,42 @@ CREATE TABLE IF NOT EXISTS desk_events (
     evidence TEXT,                               -- what Steven supplied (screenshot name, note, payout reference)
     at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS desk_publish_jobs (
+    id INTEGER PRIMARY KEY,
+    render_id INTEGER NOT NULL,
+    account_id INTEGER NOT NULL,
+    job_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',       -- queued, publishing, published, needs_steven, failed
+    publisher TEXT,                              -- metricool, postiz, tiktok_api, manual
+    publisher_job_id TEXT,                       -- the publisher's own post id (check it before any retry)
+    public_url TEXT,
+    verified_at TEXT,                            -- when the public URL was opened and matched handle and video
+    error TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (render_id, account_id)               -- the one publishing queue: a clip never goes to an account twice
+);
 CREATE INDEX IF NOT EXISTS desk_events_job ON desk_events (job_id, kind);
 """
+
+
+ACCOUNT_COLUMNS = (("publisher", "TEXT"), ("channel_id", "TEXT"), ("method", "TEXT"),   # public_direct, inbox_draft, manual, disconnected
+                   ("permission", "TEXT"), ("profile_url", "TEXT"), ("label", "TEXT"), ("checked_at", "TEXT"))
+
+
+def migrate(c) -> None:
+    """Columns added after the first release, for databases that already have the table."""
+    have = {r["name"] for r in c.execute("PRAGMA table_info(desk_accounts)")}
+    for col, kind in ACCOUNT_COLUMNS:
+        if col not in have:
+            c.execute(f"ALTER TABLE desk_accounts ADD COLUMN {col} {kind}")
 
 
 def init():
     with db.connect() as c:
         c.executescript(SCHEMA)
+        migrate(c)
 
 
 def sha256_file(path) -> str:
