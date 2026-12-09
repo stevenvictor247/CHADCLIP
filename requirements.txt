@@ -17,3 +17,4 @@ httpx
 python-multipart
 pywebview
 pillow
+tzdata; sys_platform == "win32"   # Windows has no timezone database; Campaign Desk deadlines need one

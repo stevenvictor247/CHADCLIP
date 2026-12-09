@@ -11,7 +11,7 @@
     {id: "campaigns", icon: "🎯", lu: "target", label: "Campaigns", has: ["campsection"]},
     {id: "pitch", icon: "✉️", lu: "mail", label: "Pitch", appr: "pitch", has: ["queue", "nudge", "rerun", "creatorsection", "leadsection"],
      empty: "No leads or creators to clip yet. Pitch and Scout put them here when they find some."},
-    {id: "clips", icon: "🎞️", lu: "clapperboard", label: "Clips", appr: "clips", has: ["lens", "allowedsection", "library"]},
+    {id: "clips", icon: "🎞️", lu: "clapperboard", label: "Clips", appr: "clips", has: ["desk", "lens", "allowedsection", "library"]},
     {id: "football", icon: "🏈", lu: "trophy", label: "Warrior Village", appr: "football", has: ["towns", "football"]},
     {id: "etsy", icon: "🛍️", lu: "shopping-bag", label: "Etsy Village", appr: "etsy", has: ["towns", "etsy"]},
     {id: "sweep", icon: "🧹", lu: "brush", label: "Sweep", appr: "other", has: ["sweep"]},

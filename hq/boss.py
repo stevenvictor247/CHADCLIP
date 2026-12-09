@@ -77,6 +77,12 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {
          "clip_id": {"type": "integer"}, "note": {"type": "string"}},
          "required": ["clip_id", "note"], "additionalProperties": False}},
+    {"name": "campaign_intake", "description": "Start (or reopen) a clipping campaign job from a pasted bounty link, the "
+     "company's instructions or both. Same service as the dashboard tile and the Scout inbox: returns the same job id and status. "
+     "Clipping.net links are saved as bookmarks only (its terms prohibit automated access). Nothing posts or submits itself.",
+     "input_schema": {"type": "object", "properties": {"text": {"type": "string", "description": "Link and/or instructions, as pasted"},
+                                                       "files": {"type": "array", "items": {"type": "string"}, "description": "Local file paths Steven supplied"}},
+                     "required": ["text"], "additionalProperties": False}},
     {"name": "setup_status", "description": "The getting-started checklist: which keys, accounts and permissions HQ "
      "still needs, what's broken, and how Steven fixes each one. Use when he asks what's left to set up or why "
      "nothing is happening.",
@@ -186,6 +192,11 @@ def remember(note: str) -> dict:
     return {"saved": True}
 
 
+def campaign_intake(text: str, files: list | None = None) -> dict:
+    from . import desk_api
+    return desk_api.submit(text, files or [], origin="chat")
+
+
 def setup_status() -> dict:
     from . import setup_check
     s = setup_check.summary()
@@ -195,7 +206,8 @@ def setup_status() -> dict:
 
 TOOL_FUNCS = {"list_agents": list_agents, "assign_task": assign_task, "get_status": get_status,
               "list_pending_clips": list_pending_clips, "decide_clip": decide_clip, "remember": remember,
-              "review_chad": review_chad, "flag_clip": flag_clip, "setup_status": setup_status}
+              "review_chad": review_chad, "flag_clip": flag_clip, "setup_status": setup_status,
+              "campaign_intake": campaign_intake}
 
 
 def run_tool(name: str, args: dict) -> tuple[str, bool]:

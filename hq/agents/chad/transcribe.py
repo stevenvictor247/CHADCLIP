@@ -30,8 +30,22 @@ def transcribe(path: str) -> dict | None:
     return out
 
 
+def _audio(path: str):
+    """16 kHz mono float samples decoded by ffmpeg. This avoids faster-whisper's own PyAV decoder, which fails on some
+    installs (open() got an unexpected keyword argument 'metadata_errors'). None means: let faster-whisper try itself."""
+    import subprocess
+    try:
+        import numpy as np
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                             capture_output=True, check=True).stdout
+        return np.frombuffer(raw, dtype=np.float32) if raw else None
+    except Exception:
+        return None
+
+
 def _run(path: str, vad: bool) -> dict:
-    segments, _ = _model.transcribe(path, word_timestamps=True, vad_filter=vad)
+    audio = _audio(path)
+    segments, _ = _model.transcribe(audio if audio is not None else path, word_timestamps=True, vad_filter=vad)
     segs, words = [], []
     for s in segments:
         segs.append({"start": s.start, "end": s.end, "text": s.text.strip()})

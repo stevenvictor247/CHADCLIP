@@ -451,6 +451,8 @@ def init():
         # WAL lets the dashboard read while an agent writes. It's a setting of the file, so it sticks once set.
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        from .desk import store as _desk   # Campaign Desk tables
+        c.executescript(_desk.SCHEMA)
         # Databases made before these columns existed get them added in place.
         have = {r["name"] for r in c.execute("PRAGMA table_info(clips)")}
         for col, kind in (("captioned", "INTEGER"), ("boss_note", "TEXT"), ("campaign_id", "INTEGER"),
@@ -467,6 +469,8 @@ def init():
                 c.execute(f"ALTER TABLE posts ADD COLUMN {col} {kind}")
         if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(campaigns)")}:
             c.execute("ALTER TABLE campaigns ADD COLUMN source TEXT")  # inbox, feed or manual
+        if "source_rights" not in {r["name"] for r in c.execute("PRAGMA table_info(campaigns)")}:
+            c.execute("ALTER TABLE campaigns ADD COLUMN source_rights TEXT")  # JSON {url: evidence}: sources cleared for clipping
         if "score_reasons" not in {r["name"] for r in c.execute("PRAGMA table_info(campaigns)")}:
             c.execute("ALTER TABLE campaigns ADD COLUMN score_reasons TEXT")  # JSON list: why it got its score
         have = {r["name"] for r in c.execute("PRAGMA table_info(leads)")}

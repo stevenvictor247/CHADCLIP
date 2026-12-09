@@ -38,7 +38,9 @@ def test_joined_campaign_becomes_a_permitted_creator_for_chad():
     cid = campaigns.propose(dict(DATA), "https://whop.com/y", ["https://youtube.com/@kai/videos"])
     assert not [c for c in sources.load_creators() if c.get("campaign_id") == cid]  # not joined yet
     msg = campaigns.decide(cid, "join")
-    assert "Chad can clip it now" in msg
+    assert "membership only" in msg
+    assert not [c for c in sources.load_creators() if c.get("campaign_id") == cid]   # joining is not permission for the source
+    campaigns.clear_source(cid, "https://youtube.com/@kai/videos", "Brief: Kai's channel is open for clipping")
     creator = next(c for c in sources.load_creators() if c.get("campaign_id") == cid)
     assert sources.is_permitted(creator) and "whop.com/y" in creator["permission"]
     assert creator["sources"] == ["https://youtube.com/@kai/videos"] and creator["credit"] == "@KaiCenat"
