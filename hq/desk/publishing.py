@@ -5,9 +5,12 @@ A post only counts as submitted-ready after its public URL opens and matches the
 cookies never enter this module or its tables; the roster import reads handles and routes only.
 """
 
+import html
+import os
 import re
 import urllib.parse
 import zipfile
+from pathlib import Path
 
 from .. import db
 from . import accounts, store
@@ -20,11 +23,38 @@ _PLATFORM_NAMES = {"tiktok": "tiktok", "instagram": "instagram", "x": "x", "twit
 
 # ---- roster ----------------------------------------------------------------------------------------------------------
 
+ROSTER_CANDIDATES = (
+    "~/Library/CloudStorage/OneDrive-WayneStateUniversity/CHADCLIP Account Roster.docx",
+    "~/Desktop/CHADCLIP/CHADCLIP Account Roster.docx",
+)
+# Template prompts that Word leaves in an unfilled field. A value equal to one of these is blank, not an answer.
+_PROMPTS = {
+    "@username", "Paste the profile link", "Short name and the clips you plan to post", "Email, Google, Apple, or other",
+    "Choose drafts only, approved campaign clips, or paused", "CHADCLIP fills this in after setup",
+    "Inbox upload, public Direct Post, or manual", "Connected Reels publisher or manual",
+    "Manual until an X video publisher is verified", "Publisher name and channel or integration ID",
+    "Pending, or verified handle and date", "Unconnected, needs sign-in, or connected", "Who needs to do what, if anything",
+    "Publisher and channel",
+}
+# The only fields read. Sign-in method, password-manager entry and anything credential-like are never read or stored.
+_FIELDS = (("Exact handle", "handle"), ("Public profile URL", "profile_url"), ("Account label and focus", "label"),
+           ("Posting permission", "permission"), ("Publishing method", "method"), ("Publisher and channel", "publisher_channel"))
+
+
+def roster_path(path=None) -> Path:
+    """The roster to import: the path given, else CHADCLIP_ROSTER, else the first existing known location."""
+    for c in ([path] if path else []) + [os.environ.get("CHADCLIP_ROSTER")] + list(ROSTER_CANDIDATES):
+        if c and Path(c).expanduser().is_file():
+            return Path(c).expanduser()
+    raise ValueError("No roster found. Save it as CHADCLIP Account Roster.docx in OneDrive or on the Desktop, or pass its path.")
+
+
 def parse_roster(path) -> list[dict]:
-    """Filled-in account blocks from the roster .docx. Template prompts and secret fields are ignored."""
+    """Every account block in the roster with its allowed fields. Template prompts count as blank."""
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
-    text = re.sub(r"<[^>]+>", "", re.sub(r"</w:(?:p|tc)>", "\n", xml))
+    text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:(?:p|tc)>", "\n", xml)))
     lines = [x.strip() for x in text.split("\n") if x.strip() and x.strip() != "|"]
+    labels = {label for label, _ in _FIELDS}
     out, cur = [], None
     for i, line in enumerate(lines):
         m = re.fullmatch(r"(TikTok|Instagram|X|Twitter) account (\d+) of \d+", line)
@@ -34,34 +64,53 @@ def parse_roster(path) -> list[dict]:
             continue
         if cur is None:
             continue
-        nxt = lines[i + 1] if i + 1 < len(lines) else ""
-        for label, key in (("Exact handle", "handle"), ("Public profile URL", "profile_url"), ("Account label and focus", "label"),
-                           ("Posting permission", "permission"), ("Publishing method", "method"),
-                           ("Publisher and channel", "publisher_channel")):
-            if line == label and nxt and nxt not in ("@username", "Paste the profile link", "Short name and the clips you plan to post",
-                                                      "Choose drafts only, approved campaign clips, or paused",
-                                                      "Inbox upload, public Direct Post, or manual",
-                                                      "Publisher name and channel or integration ID",
-                                                      "CHADCLIP fills this in after setup"):
+        for label, key in _FIELDS:
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if line == label and nxt and nxt not in _PROMPTS and nxt not in labels:
                 cur[key] = nxt
-    return [a for a in out if re.fullmatch(r"@?[\w.]{2,30}", a.get("handle", "").strip())]
+    return out
 
 
-def import_roster(path) -> list[int]:
-    """Register every filled roster account (handle, platform, route, permission). Returns account ids."""
-    ids = []
-    for a in parse_roster(path):
-        handle = a["handle"].lstrip("@")
+def _slug(handle: str) -> str:
+    return handle.strip().lstrip("@").lower()
+
+
+def import_roster(path=None) -> dict:
+    """Register every roster account that has a real handle. Safe to repeat: matches on platform and exact handle (any case).
+
+    Returns counts by platform, blank slots skipped, accounts whose permission still needs Steven, and data warnings."""
+    rows = parse_roster(roster_path(path))
+    seen, ids, warnings, undecided, blank = set(), [], [], [], 0
+    counts: dict[str, int] = {}
+    for a in rows:
+        handle = (a.get("handle") or "").strip()
+        if not re.fullmatch(r"@?[\w.]{2,30}", handle):
+            blank += 1
+            continue
+        key = (a["platform"], _slug(handle))
+        if key in seen:
+            warnings.append(f"{a['platform']} @{handle.lstrip('@')} appears more than once in the roster; kept one")
+            continue
+        seen.add(key)
         perm = (a.get("permission") or "").lower()
-        permission = "paused" if "pause" in perm else "drafts" if "draft" in perm else "approved" if "approved" in perm else None
+        permission = ("paused" if "pause" in perm else "drafts" if "draft" in perm else
+                      "approved" if ("campaign" in perm or "approved" in perm) else None)
         meth = (a.get("method") or "").lower()
-        method = "public_direct" if "direct" in meth else "inbox_draft" if "inbox" in meth else "manual" if "manual" in meth else None
+        method = "public_direct" if "direct" in meth else "inbox_draft" if "inbox" in meth else "manual" if meth == "manual" else None
+        profile = (a.get("profile_url") or "").split("?")[0] or None
+        slug_in_url = re.search(r"(?:tiktok\.com/@|instagram\.com/|x\.com/|twitter\.com/)([\w.]+)", profile or "")
+        if slug_in_url and slug_in_url.group(1).lower() != _slug(handle):
+            warnings.append(f"{a['platform']} @{handle.lstrip('@')}: profile link points to {slug_in_url.group(1)}. Confirm the exact handle.")
         aid = accounts.add(a["platform"], handle)
         pub = (a.get("publisher_channel") or "").split("/")[0].strip().lower() or None
-        set_route(aid, publisher=pub if pub in PUBLISHERS else None, channel_id=None, method=method, permission=permission,
-                  profile_url=a.get("profile_url"), label=a.get("label"))
+        set_route(aid, publisher=pub if pub in PUBLISHERS else None, method=method, permission=permission,
+                  profile_url=profile, label=a.get("label"))
+        if permission is None:
+            undecided.append(f"{a['platform']} @{handle.lstrip('@')}")
+        counts[a["platform"]] = counts.get(a["platform"], 0) + 1
         ids.append(aid)
-    return ids
+    return {"imported": len(ids), "counts": counts, "blank_slots_skipped": blank, "permission_needs_steven": undecided,
+            "warnings": warnings, "account_ids": ids}
 
 
 # ---- routes and capability --------------------------------------------------------------------------------------------

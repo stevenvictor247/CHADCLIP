@@ -315,17 +315,14 @@ def publish_capabilities():
 
 
 class RosterIn(BaseModel):
-    path: str = "~/Desktop/CHADCLIP/CHADCLIP Account Roster.docx"
+    path: str | None = None
 
 
 @router.post("/roster/import")
 def roster_import(body: RosterIn, request: Request):
     _hq(request)
-    p = Path(body.path).expanduser()
-    if not p.is_file() or p.suffix.lower() != ".docx":
-        raise HTTPException(400, "Give the path of the roster .docx")
-    ids = _guard(publishing.import_roster, p)
-    return {"imported": len(ids), "accounts": publishing.capabilities()}
+    result = _guard(publishing.import_roster, body.path)
+    return {**{k: v for k, v in result.items() if k != "account_ids"}, "accounts": publishing.capabilities()}
 
 
 class RouteIn(BaseModel):

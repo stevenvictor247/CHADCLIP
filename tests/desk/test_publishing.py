@@ -104,8 +104,8 @@ def test_roster_import_skips_template_prompts_and_never_reads_secrets(tmp_path):
     path = tmp_path / "roster.docx"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("word/document.xml", f"<w:document>{body}</w:document>")
-    ids = publishing.import_roster(path)
-    assert len(ids) == 2
+    result = publishing.import_roster(path)
+    assert result["imported"] == 2 and result["counts"] == {"tiktok": 1, "instagram": 1} and result["blank_slots_skipped"] == 1
     rows = db.rows("SELECT * FROM desk_accounts WHERE handle IN ('real_clips_01', 'real.clips.ig')")
     assert {r["platform"] for r in rows} == {"tiktok", "instagram"}
     dumped = json.dumps(rows)
@@ -114,3 +114,33 @@ def test_roster_import_skips_template_prompts_and_never_reads_secrets(tmp_path):
     assert tt["method"] == "public_direct" and tt["permission"] == "approved"
     assert not publishing.capability(tt)["public_ready"]            # unverified and no publisher yet: says what to do
     assert "Connect tiktok" in publishing.capability(tt)["next_action"]
+
+
+def test_roster_real_wording_reimport_and_warnings(tmp_path):
+    def doc(rows):
+        parts = []
+        for kind, n, handle, url, perm in rows:
+            parts += [f"{kind} account {n} of 10", "Exact handle", handle, "Public profile URL", url,
+                      "Sign-in method", "Phone number (555-010-0000)", "Password manager entry", "pm-entry-xyz",
+                      "Posting permission", perm, "Publishing method", "Connected Reels publisher or manual",
+                      "Publisher and channel", "Publisher name and channel or integration ID"]
+        return "".join(f"<w:p><w:t>{x.replace('&', '&amp;')}</w:t></w:p>" for x in parts)
+    path = tmp_path / "r.docx"
+    rows = [("Instagram", 5, "@chadclipsrocket", "https://www.instagram.com/chapclipsrocket/", "Campaign Clips"),
+            ("TikTok", 1, "@Mixed.Case", "https://www.tiktok.com/@mixed.case?is_from_webapp=1&sender_device=pc", "Campaign Clips"),
+            ("TikTok", 2, "@mixed.case", "https://www.tiktok.com/@mixed.case", "Campaign Clips"),
+            ("X", 8, "@no_perm_x", "https://x.com/no_perm_x", "Choose drafts only, approved campaign clips, or paused"),
+            ("X", 9, "@username", "Paste the profile link", "Choose drafts only, approved campaign clips, or paused")]
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f"<w:document>{doc(rows)}</w:document>")
+    first = publishing.import_roster(path)
+    again = publishing.import_roster(path)
+    assert first["imported"] == 3 and first["counts"] == {"instagram": 1, "tiktok": 1, "x": 1}
+    assert first["blank_slots_skipped"] == 1 and any("more than once" in w for w in first["warnings"])
+    assert any("chapclipsrocket" in w for w in first["warnings"])
+    assert first["permission_needs_steven"] == ["x @no_perm_x"]
+    assert first["account_ids"] == again["account_ids"]                       # re-import changes nothing
+    r = db.rows("SELECT * FROM desk_accounts WHERE LOWER(handle) = 'mixed.case'")
+    assert len(r) == 1 and r[0]["permission"] == "approved" and r[0]["profile_url"] == "https://www.tiktok.com/@mixed.case"
+    blob = json.dumps(db.rows("SELECT * FROM desk_accounts"))
+    assert "555-010" not in blob and "pm-entry" not in blob

@@ -36,7 +36,7 @@ def add(platform, handle, audience=None, followers=None, verified=False, linked_
     handle = (handle or "").strip().lstrip("@")
     if not handle:
         raise ValueError("handle is required")
-    ex = store.one("SELECT id FROM desk_accounts WHERE platform = ? AND handle = ?", platform, handle)
+    ex = store.one("SELECT id FROM desk_accounts WHERE platform = ? AND LOWER(handle) = LOWER(?)", platform, handle)
     if ex:
         return ex["id"]
     return db.execute("INSERT INTO desk_accounts (platform, handle, audience, followers, verified, linked_clipping, created_at) "
