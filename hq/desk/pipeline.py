@@ -4,7 +4,6 @@ intake -> (needs: brief/membership/assets) -> rights -> find -> render -> review
 A hold or a missing thing stops only that job; every other job keeps moving.
 """
 
-import fcntl
 import os
 import re
 from contextlib import contextmanager
@@ -31,11 +30,18 @@ def drop_dir(job: dict) -> Path:
 
 @contextmanager
 def job_lock(job_id: int):
-    """One worker per job. The OS drops the lock if the process dies, so a crash never wedges a job."""
+    """One worker per job. The OS drops the lock if the process dies, so a crash never wedges a job (fcntl on Mac and Linux,
+    msvcrt on Windows)."""
     path = store.desk_dir("locks") / f"job-{job_id}.lock"
-    f = open(path, "w")
+    f = open(path, "a+b")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         f.close()
         yield False
@@ -43,8 +49,16 @@ def job_lock(job_id: int):
     try:
         yield True
     finally:
-        fcntl.flock(f, fcntl.LOCK_UN)
-        f.close()
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_UN)
+        finally:
+            f.close()
 
 
 def queue(job_id: int) -> int | None:
