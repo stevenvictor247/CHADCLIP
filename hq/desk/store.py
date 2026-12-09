@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS desk_jobs (
     hold_reason TEXT,                            -- why work is held (only this job stops)
     needs TEXT NOT NULL DEFAULT '[]',            -- JSON list of what Steven must do: [{id, kind, text, link, path}]
     handle TEXT,                                 -- chosen account handle
+    url TEXT,                                    -- the bounty link (a bookmark for Clipping.net, never fetched)
+    membership TEXT NOT NULL DEFAULT 'unknown',  -- unknown, joined, not_joined: Steven confirms on the platform
+    priority_note TEXT,
     deadline_at TEXT,
     rev INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,

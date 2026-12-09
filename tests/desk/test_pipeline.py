@@ -1,0 +1,139 @@
+"""End to end on an owned spoken source: intake -> rights -> moments -> render -> qc -> approve -> Ready to Post -> post -> submit."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from hq import db
+from hq.desk import deliver, accounts, intake, needs, pipeline, qc, rights, store, tracker
+from hq.desk.fixture import make_spoken_fixture
+
+
+@pytest.fixture(scope="module")
+def spoken(tmp_path_factory):
+    db.init()
+    d = tmp_path_factory.mktemp("pipe")
+    return make_spoken_fixture(d, seconds=70)
+
+
+def transcriber_for(spoken):
+    t = json.loads(Path(spoken["transcript_path"]).read_text())
+    calls = []
+
+    def fn(path):
+        calls.append(path)
+        return t
+    fn.calls = calls
+    return fn
+
+
+def brief_text(name, source, disclosure="Disclose every post with #ad and the paid partnership label."):
+    return (f"Campaign: {name}\nBounty: Launch week\nSource footage: {source}\nPost to TikTok. Clips must be 15-40 seconds with captions.\n"
+            f"{disclosure}\nInclude #{name.replace(' ', '')}.\nSubmit within 48 hours of posting. Deadline: December 28, 2026 11:59 PM PST.\n"
+            "Do not use copyrighted music. US-based audience, 1,000+ followers.\nPays $2 per 1,000 views.")
+
+
+def test_full_path(spoken, tmp_path, monkeypatch):
+    monkeypatch.setenv("CHADCLIP_DROP_ROOT", str(tmp_path / "drop"))
+    monkeypatch.setenv("CHADCLIP_FIXTURE_MODE", "0")
+    src = tmp_path / "aurora-episode.mp4"
+    shutil.copy(spoken["path"], src)
+    tr = transcriber_for(spoken)
+    r = intake.submit(brief_text("Aurora Studios", "aurora-episode.mp4"), origin="chat")
+    jid = r["job_id"]
+    store.touch(jid, title="Aurora Studios")      # not a fixture job: Ready to Post is real in this test
+
+    # No footage yet: one specific ask with the drop folder; membership is asked separately first.
+    out = pipeline.advance(jid, transcriber=tr)
+    assert [n["kind"] for n in out["needs"]] == ["membership"]
+    rights.set_membership(jid, "joined")
+    out = pipeline.advance(jid, transcriber=tr)
+    need = next(n for n in out["needs"] if n["kind"] == "assets")
+    assert "aurora-episode.mp4" in need["text"] and need["path"].startswith(str(tmp_path / "drop"))
+
+    # The file arrives in the drop folder: the same job resumes.
+    shutil.copy(src, Path(need["path"]) / "aurora-episode.mp4")
+    out = pipeline.advance(jid, transcriber=tr)
+    a = db.rows("SELECT * FROM desk_assets WHERE job_id = ?", jid)
+    assert len(a) == 1 and a[0]["rights"] == "cleared" and "aurora-episode" in a[0]["rights_evidence"]
+    assert len(tr.calls) == 1
+    renders = db.rows("SELECT * FROM desk_renders WHERE job_id = ?", jid)
+    assert renders and all(x["status"] == "rendered" and x["qc"] for x in renders), renders
+    assert any(n["kind"] == "approve" for n in out["needs"])
+
+    # Account gap: approving can't deliver until an eligible, verified handle exists.
+    x = renders[0]
+    qc.approve(x["id"], x["sha256"], "Steven")
+    out = pipeline.advance(jid, transcriber=tr)
+    assert any(n["id"] == "account_setup" for n in out["needs"])
+    assert db.rows("SELECT status FROM desk_renders WHERE id = ?", x["id"])[0]["status"] == "approved"
+    aid = accounts.add("tiktok", "aurora_clips_demo", audience="US", followers=1500, verified=True, linked_clipping=True)
+    accounts.set_campaign_status(aid, jid, "approved")
+    ready = tmp_path / "Ready"
+    monkeypatch.setenv("CHADCLIP_READY_ROOT", str(ready))
+    out = pipeline.advance(jid, transcriber=tr)
+    row = db.rows("SELECT * FROM desk_renders WHERE id = ?", x["id"])[0]
+    assert row["status"] == "delivered"
+    pkg = Path(row["delivered_path"])
+    card = json.loads((pkg / "posting-card.json").read_text())
+    assert card["destination_handle"] == "aurora_clips_demo" and "#ad" in card["caption"].lower() and card["sha256"] == row["sha256"]
+    assert len(list(ready.rglob("*.mp4"))) == 1
+
+    # Posting and submission use the real post time.
+    res = tracker.record_post(x["id"], "https://www.tiktok.com/@aurora_clips_demo/video/7300000000000000001", "2026-12-10T12:00:00+00:00")
+    assert res["submit_by"].startswith("2026-12-12T12:00")
+    assert any(n["kind"] == "submit" for n in needs.needs_me())
+
+    # Replaying the same pipeline step makes no second package.
+    pipeline.advance(jid, transcriber=tr)
+    assert len(list(ready.rglob("*.mp4"))) == 1
+
+
+def test_changed_brief_sends_edits_back_to_review(spoken, tmp_path, monkeypatch):
+    monkeypatch.setenv("CHADCLIP_DROP_ROOT", str(tmp_path / "drop"))
+    src = tmp_path / "bright-show.mp4"
+    shutil.copy(spoken["path"], src)
+    tr = transcriber_for(spoken)
+    text = "https://bounties.example.com/b/55\n" + brief_text("Bright Show", "bright-show.mp4")
+    jid = intake.submit(text, files=[str(src)])["job_id"]
+    store.touch(jid, title="Bright Show")
+    rights.set_membership(jid, "joined")
+    pipeline.advance(jid, transcriber=tr)
+    x = db.rows("SELECT * FROM desk_renders WHERE job_id = ?", jid)[0]
+    qc.approve(x["id"], x["sha256"], "Steven")
+    assert qc.is_approved(x["id"])
+    r2 = intake.submit(text.replace("15-40 seconds", "15-25 seconds"))
+    assert r2["revised"] and r2["flagged"] >= 1
+    assert not qc.is_approved(x["id"])
+    pipeline.advance(jid, transcriber=tr)
+    new = db.rows("SELECT * FROM desk_renders WHERE job_id = ? AND brief_rev = 2", jid)
+    assert new and new[0]["status"] in ("rendered", "approved") and not new[0]["approved_sha"]
+    assert (new[0]["render_seconds"] or 0) > 0
+
+
+def test_missing_rights_hold_and_other_jobs_move(spoken, tmp_path, monkeypatch):
+    monkeypatch.setenv("CHADCLIP_DROP_ROOT", str(tmp_path / "drop"))
+    other = tmp_path / "unnamed-clip.mp4"
+    shutil.copy(spoken["path"], other)
+    tr = transcriber_for(spoken)
+    bad = intake.submit(brief_text("Rights Gap", "somefile.mp4"), files=[str(other)])["job_id"]
+    store.touch(bad, title="Rights Gap")
+    rights.set_membership(bad, "joined")
+    out = pipeline.advance(bad, transcriber=tr)
+    assert any(n["kind"] == "rights" for n in out["needs"])      # file not named by the brief: not cleared
+    assert tr.calls == [] and not db.rows("SELECT 1 FROM desk_renders WHERE job_id = ?", bad)
+    rights.grant_asset(db.rows("SELECT id FROM desk_assets WHERE job_id = ?", bad)[0]["id"], "Sponsor DM 12/9: ok to clip this file")
+    out = pipeline.advance(bad, transcriber=tr)
+    assert db.rows("SELECT 1 FROM desk_renders WHERE job_id = ?", bad)
+
+
+def test_join_is_not_permission_for_every_source_url():
+    from hq import campaigns
+    cid = campaigns.propose({"name": "Join Test", "creator": "Someone"}, "https://x.example/c", ["https://youtu.be/aaa", "https://youtu.be/bbb"], "manual")
+    campaigns.decide(cid, "join")
+    assert not [c for c in campaigns.as_creators() if c["campaign_id"] == cid]
+    campaigns.clear_source(cid, "https://youtu.be/aaa", "Brief: 'use the episode 4 VOD'")
+    got = [c for c in campaigns.as_creators() if c["campaign_id"] == cid][0]
+    assert got["sources"] == ["https://youtu.be/aaa"]

@@ -16,6 +16,7 @@ def _j(value) -> str:
 def _load(row: dict) -> dict:
     for k in ("platforms", "required_tags", "content_sources", "flags", "score_reasons"):
         row[k] = json.loads(row.get(k) or "[]")
+    row["source_rights"] = json.loads(row.get("source_rights") or "{}")
     return row
 
 
@@ -102,7 +103,9 @@ def decide(campaign_id: int, decision: str) -> str:
     db.execute("UPDATE campaigns SET status = ? WHERE id = ?", status, campaign_id)
     db.log("Steven", f"Campaign \"{c['name']}\" {status}")
     return f"Campaign \"{c['name']}\" {status}." + (
-        " Chad can clip it now." if status == "joined" and c["content_sources"]
+        " Joining is membership only: say where permission to clip each source comes from before Chad touches it."
+        if status == "joined" and c["content_sources"] and not c["source_rights"]
+        else " Chad can clip the sources you cleared." if status == "joined" and c["source_rights"]
         else " Add source video links so Chad has something to clip." if status == "joined" else "")
 
 
@@ -112,16 +115,35 @@ def add_sources(campaign_id: int, urls: list[str]) -> None:
     db.execute("UPDATE campaigns SET content_sources = ? WHERE id = ?", json.dumps(merged), campaign_id)
 
 
+def clear_source(campaign_id: int, url: str, evidence: str) -> None:
+    """Record where permission to clip one source comes from (the brief line or a sponsor message). Joining a campaign
+    is membership only: it does not make every source link in the brief usable."""
+    if not (evidence or "").strip():
+        raise ValueError("Say where the permission comes from")
+    c = get(campaign_id)
+    if not c:
+        raise ValueError(f"No campaign #{campaign_id}")
+    rights = {**c["source_rights"], url: evidence.strip()}
+    db.execute("UPDATE campaigns SET source_rights = ? WHERE id = ?", json.dumps(rights), campaign_id)
+
+
 def as_creators() -> list[dict]:
-    """Joined campaigns in the same shape as creators.yaml entries, so Chad treats them as permitted creators."""
+    """Joined campaigns in the same shape as creators.yaml entries, so Chad treats them as permitted creators.
+
+    Membership and source permission are separate: only sources with recorded permission (clear_source) are offered to
+    Chad. A campaign with none yet has no permission, so Chad skips it."""
     out = []
     for c in all_campaigns():
         if c["status"] != "joined":
             continue
+        cleared = [u for u in c["content_sources"] if u in c["source_rights"]]
+        if not cleared:
+            continue
         out.append({
             "name": c["creator"] or c["name"],
-            "sources": c["content_sources"],
-            "permission": f"Clipping campaign: {c['name']}" + (f" ({c['url']})" if c.get("url") else ""),
+            "sources": cleared,
+            "permission": f"Clipping campaign: {c['name']}" + (f" ({c['url']})" if c.get("url") else "")
+                          + "; sources cleared: " + "; ".join(c["source_rights"][u] for u in cleared),
             "notes": " ".join(x for x in (c.get("clip_style"), c.get("rules")) if x),
             "credit": c.get("credit") or "",
             "required_tags": c["required_tags"],

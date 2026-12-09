@@ -28,6 +28,7 @@ MAX_BYTES = 1_500_000
 
 # Terms of service ban automated access (Whop: "scraping our services without our written consent").
 BLOCKED_HOSTS = {"whop.com": "Whop's terms forbid automated access",
+                 "clipping.net": "Clipping.net's terms prohibit automated access",
                  "discord.com": "Discord forbids automated access with a personal account",
                  "discord.gg": "Discord forbids automated access with a personal account"}
 

@@ -125,8 +125,12 @@ def extract(text: str, urls: list[str] | None = None) -> dict:
     src_q = _pick(sents, r"\b(source|footage|asset|media kit|vod|stream|episode|podcast|drive\.google|dropbox|download)\b")
     srcs = [{"url": u.rstrip(".,;")} for u in _URL.findall(" ".join(src_q))]
     for u in urls or []:
-        if not any(s["url"] == u for s in srcs):
+        if not any(s.get("url") == u for s in srcs):
             srcs.append({"url": u})
+    for fname in re.findall(r"(?<![\w/.-])([\w][\w\-. ]*?\.(?:mp4|mov|mkv|webm|m4v|mp3|wav|png|jpg|svg))\b", " ".join(src_q), re.I):
+        fname = fname.strip().split(" ")[-1] if " " in fname.strip() else fname.strip()
+        if not any(s.get("name") == fname or (s.get("url") or "").endswith("/" + fname) for s in srcs):
+            srcs.append({"name": fname})
     f["sources"] = _field(srcs, src_q)
 
     rq = _pick(sents, r"\d{1,2}:\d{2}\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}")

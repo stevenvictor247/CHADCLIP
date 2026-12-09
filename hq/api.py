@@ -14,11 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import activity, agents, away, approvals, boss, campaigns, connections, creators, db, discovery, football, instagram_auth, ledger, money, settings, setup_check, tiktok_auth, update, youtube_auth
-from . import etsy, etsy_api, lens_api, muse_api, nudge_api, queue_api, recruiter_api, rerun_api, sweep_api, trim_api
+from . import desk_api, etsy, etsy_api, lens_api, muse_api, nudge_api, queue_api, recruiter_api, rerun_api, sweep_api, trim_api
 from .config import CLIPS_DIR, FOOTBALL_DATA, FOOTBALL_OUTBOX, HAS_LLM, PASSWORD, SOURCES_DIR, village_of
 
 app = FastAPI(title="Agent HQ")
 app.include_router(queue_api.router)
+app.include_router(desk_api.router)
 app.include_router(nudge_api.router)
 app.include_router(lens_api.router)
 app.include_router(rerun_api.router)
@@ -429,11 +430,14 @@ class InboxIn(BaseModel):
 
 @app.post("/api/scout/inbox")
 def scout_inbox(body: InboxIn):
-    n = discovery.add_to_inbox(body.text)
-    if not n:
+    # One service for every way in: the Campaign Desk job is created (or reopened) here, then Scout rates the campaign.
+    if not body.text.strip():
         raise HTTPException(400, "Paste a campaign link or its rules first")
-    db.create_task("Scout", "Rate what was pasted into the inbox.", {"discover": True}, created_by="Steven")
-    return {"message": f"Added {n} to Scout's inbox. Scout is rating it now."}
+    job = desk_api.submit(body.text, origin="dashboard")
+    n = 0 if desk_api.intake.is_bookmark_only(body.text.strip()) else discovery.add_to_inbox(body.text)
+    if n:
+        db.create_task("Scout", "Rate what was pasted into the inbox.", {"discover": True}, created_by="Steven")
+    return {**job, "message": job["message"] + (" Scout is rating it too." if n else "")}
 
 
 class PermitIn(BaseModel):
