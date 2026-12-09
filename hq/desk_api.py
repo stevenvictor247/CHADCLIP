@@ -335,8 +335,58 @@ class RouteIn(BaseModel):
 @router.post("/accounts/{account_id}/route")
 def account_route(account_id: int, body: RouteIn, request: Request):
     _hq(request)
-    _guard(publishing.set_route, account_id, body.publisher, body.channel_id, body.method, body.permission)
+    from .desk import executor
+    if body.publisher:
+        _guard(executor.assign_publisher, account_id, body.publisher)     # refuses a switch while a post is unsettled
+    _guard(publishing.set_route, account_id, None, body.channel_id, body.method, body.permission)
     return {"account": publishing.capability(accounts.get(account_id))}
+
+
+@router.get("/publish/queue")
+def publish_queue():
+    rows = db.rows("SELECT p.*, a.platform, a.handle FROM desk_publish_jobs p JOIN desk_accounts a ON a.id = p.account_id ORDER BY p.id DESC LIMIT 100")
+    return {"jobs": rows}
+
+
+class OperatorIn(BaseModel):
+    state: str
+    permalink: str | None = None
+    author_handle: str | None = None
+    note: str | None = None
+
+
+@router.post("/publish/{pub_id}/operator-result")
+def publish_operator_result(pub_id: int, body: OperatorIn, request: Request):
+    _hq(request)
+    from .desk import executor
+    return _guard(executor.settle_operator, pub_id, body.state, body.permalink, body.author_handle, body.note)
+
+
+_X_PENDING: dict = {}    # state -> (handle, verifier); lives only while the sign-in page is open
+
+
+@router.get("/x/connect/{handle}")
+def x_connect(handle: str):
+    """Start X sign-in for one roster handle. Open the returned url while signed in to X as exactly that account."""
+    from .desk.publishers import x as xpub, PreSendError
+    row = db.rows("SELECT * FROM desk_accounts WHERE platform = 'x' AND LOWER(handle) = LOWER(?)", handle.lstrip("@"))
+    if not row:
+        raise HTTPException(400, f"@{handle.lstrip('@')} is not an X account in the roster")
+    try:
+        start = xpub.XPublisher().connect_url(row[0]["handle"])
+    except PreSendError as e:
+        raise HTTPException(400, str(e))
+    _X_PENDING[start["state"]] = (row[0]["id"], row[0]["handle"], start["verifier"])
+    return {"url": start["url"], "handle": row[0]["handle"], "instruction": f"Sign in to X as @{row[0]['handle']} and approve."}
+
+
+@router.post("/publish/{pub_id}/reconcile")
+def publish_reconcile(pub_id: int, request: Request):
+    _hq(request)
+    from .desk import executor
+    if not store.one("SELECT 1 x FROM desk_publish_jobs WHERE id = ?", pub_id):
+        raise HTTPException(404, "No such publish job")
+    return executor.reconcile(pub_id)
 
 
 @router.get("/job/{job_id}/result")

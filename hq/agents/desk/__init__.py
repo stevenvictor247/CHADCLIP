@@ -29,8 +29,10 @@ class Desk(Agent):
             r = pipeline.advance(int(p["job"]))
             return f"Job #{r['job_id']}: " + ("busy elsewhere" if r.get("busy") else f"{r['stage']}"
                                                + (f", {len(r['needs'])} thing(s) need you" if r["needs"] else ""))
+        from ...desk import executor
+        settled = executor.recover()
         moved = 0
         for j in db.rows("SELECT id FROM desk_jobs WHERE stage NOT IN ('done', 'held')"):
             if pipeline.queue(j["id"]):
                 moved += 1
-        return f"Queued {moved} campaign job(s)."
+        return f"Queued {moved} campaign job(s); settled {len(settled)} unfinished post(s)."

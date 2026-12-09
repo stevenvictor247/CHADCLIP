@@ -12,7 +12,8 @@ from . import brief as briefmod
 from . import store
 
 CONTEXT_S = 20.0
-DEFAULT_MIN, DEFAULT_MAX = 15.0, 59.0
+DEFAULT_MIN, DEFAULT_MAX = 15.0, 59.0     # shortlist search range; useful first cut is ~15-30 s (see tighten_window)
+PRE_ROLL, POST_ROLL = 0.15, 0.40            # breath kept before the first word / after the last word
 STOP = set("this that with from have will your about they them what when were been into more than just like also "
            "make made must should include video clip clips short shorts post posts account accounts campaign".split())
 HEDGE_AFTER = re.compile(r"\b(just kidding|kidding|joking|not true|isn't true|is not true|that's not|that is not|not really|"
@@ -252,3 +253,50 @@ def editorial_packet(job_id: int) -> str:
     tmp.write_text(text)
     os.replace(tmp, p)
     return text
+
+
+# ---------------------------------------------------------------- cut rules
+
+GREETING = re.compile(r"^(hey|hi|hello|yo|welcome|what's up|whats up|good morning|good evening|good afternoon|"
+                      r"thanks for|thank you for)\b", re.I)
+FILLER = {"um", "uh", "so", "okay", "ok", "alright", "well", "like", "yeah", "right"}
+
+
+def useful_start(words: list[dict], start: float, end: float) -> float:
+    """Start time of the first useful word: skips a greeting clause and leading fillers (never more than 6 s in)."""
+    ws = [w for w in words if start <= w["start"] < end and w.get("text")]
+    i = 0
+    if ws and GREETING.match(" ".join(w["text"] for w in ws[:4]).strip()):
+        while i < len(ws) - 1 and i < 8:         # through the end of the greeting clause
+            i += 1
+            if ws[i - 1]["text"].rstrip()[-1:] in ".,!?":
+                break
+    while i < len(ws) - 1 and ws[i]["text"].strip(".,!?").lower() in FILLER:
+        i += 1
+    if not ws or ws[i]["start"] - start > 6.0 + (ws[0]["start"] - start):
+        return ws[0]["start"] if ws else start
+    return ws[i]["start"]
+
+
+def tighten_window(words: list[dict], start: float, end: float, src_duration: float | None = None) -> tuple[float, float, list[str]]:
+    """Cut rules: open at the first useful word (greeting/filler/dead air removed), hold for the last word and a short
+    reaction beat, then stop. Only moves an edge when it gains something (> 0.3 s at the start, > 0.5 s at the end)."""
+    notes = []
+    ws = [w for w in words if start <= w["start"] < end + 0.6 and w.get("text")]
+    if not ws:
+        return start, end, notes
+    first = useful_start(words, start, end)
+    ns = max(first - PRE_ROLL, 0.0)
+    if ns > start + 0.3:
+        notes.append(f"start moved {ns - start:.1f}s later to the first useful word")
+        start = ns
+    last_end = max(w["end"] for w in ws if w["start"] < end)
+    cap = src_duration if src_duration else float("inf")
+    ne = min(last_end + POST_ROLL, cap)
+    if end - ne > 0.5:
+        notes.append(f"end moved {end - ne:.1f}s earlier (dead air after the last word)")
+        end = ne
+    elif end < last_end:
+        end = min(last_end + 0.25, cap)
+        notes.append("end extended to finish the last word")
+    return start, end, notes

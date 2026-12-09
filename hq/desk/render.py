@@ -15,12 +15,12 @@ from pathlib import Path
 from .. import db
 from ..agents.chad import editor
 from . import brief as briefmod
-from . import store
+from . import moments, store, treatments
 
 W, H = 1080, 1920
 SAFE_TOP, SAFE_BOTTOM = 150, 420          # px kept free of captions
 CAPTION_MARGIN_V = 560                    # caption baseline sits this far above the bottom edge
-VERSION = "r1"                            # bump when the look changes so old files are not reused
+VERSION = "r2"                            # bump when the look changes so old files are not reused
 PLATFORMS = {
     "tiktok": {"w": W, "h": H, "max_s": 180, "label": "TikTok"},
     "instagram": {"w": W, "h": H, "max_s": 90, "label": "Instagram Reels"},
@@ -95,16 +95,18 @@ def write_ass(words: list[dict], start: float, end: float, path: Path) -> int:
 
 
 def _probe(path: str) -> dict:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path],
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", path],
                        capture_output=True, text=True, check=True)
     j = json.loads(r.stdout)
     return {"duration": float(j["format"]["duration"]),
-            "audio": any(s["codec_type"] == "audio" for s in j["streams"])}
+            "audio": any(s["codec_type"] == "audio" for s in j["streams"]),
+            "w": next((s.get("width") for s in j["streams"] if s["codec_type"] == "video"), 1280) or 1280,
+            "h": next((s.get("height") for s in j["streams"] if s["codec_type"] == "video"), 720) or 720}
 
 
 def _window(cand: dict, brief: dict, platform: str, src: dict, words: list[dict]) -> tuple[float, float]:
     """Cut times kept inside the brief's min/max (and the platform cap): trim at a word end, or run on past the end."""
-    start, end = cand["start_s"], cand["end_s"]
+    start, end, _ = moments.tighten_window(words, cand["start_s"], cand["end_s"], src.get("duration"))
     dur = briefmod.value(brief, "duration") or {}
     cap = min(PLATFORMS[platform]["max_s"], dur.get("max") or 10**6)
     if end - start > cap:
@@ -132,8 +134,10 @@ def render_variant(render_id: int) -> dict:
     src = _probe(asset["path"])
     start, end = _window(cand, brief, platform, src, words)
 
+    flags = store.jl(cand["flags"], [])
+    pl = treatments.plan(words, start, end, brief, flags, src["w"], src["h"], insert_exists=lambda p: Path(p).is_file())
     inputs = store.sha256_text(json.dumps([VERSION, asset["sha256"], round(start, 2), round(end, 2), platform,
-                                           row["brief_rev"], editor.caption_words(words, start, end)], sort_keys=True))
+                                           row["brief_rev"], editor.caption_words(words, start, end), pl], sort_keys=True))
     out_dir = store.desk_dir("renders", row["job_id"])
     final, part = out_dir / f"{render_id}-{platform}.mp4", out_dir / f"{render_id}-{platform}.mp4.part"
     side = final.with_suffix(".json")
@@ -150,31 +154,42 @@ def render_variant(render_id: int) -> dict:
     _update(render_id, status="rendering")
     t0 = time.monotonic()
     ass = out_dir / f"{render_id}-{platform}.ass"
-    events = write_ass(words, start, end, ass) if words else 0
-    _ffmpeg(asset["path"], start, end, part, ass if events else None, src["audio"])
+    events = treatments.write_ass(pl, end - start, ass) if (pl["events"] or pl["headline"]) else 0
+    _ffmpeg(asset["path"], start, end, part, ass if events else None, src["audio"], pl, src)
+    treatments.note_auto(cand["id"], pl["treatment"])
     ass.unlink(missing_ok=True)
     seconds = round(time.monotonic() - t0, 2)
     os.replace(part, final)
     sha = store.sha256_file(final)
     meta = {"inputs": inputs, "sha256": sha, "render_seconds": seconds, "start": start, "end": end,
-            "duration": _probe(str(final))["duration"], "captions": {"events": events, "words": len(editor.caption_words(words, start, end))}}
+            "duration": _probe(str(final))["duration"], "captions": {"events": events, "words": len(editor.caption_words(words, start, end))},
+            "plan": pl, "corrections": list(parse_corrections(brief).values())}
     side.write_text(json.dumps(meta))
     _update(render_id, path=str(final), sha256=sha, render_seconds=seconds, status="rendered", qc=None)
     return _result(render_id, meta, reused=False)
 
 
-def _ffmpeg(src: str, start: float, end: float, out: Path, ass: Path | None, has_audio: bool) -> None:
-    blur = (f"[0:v]split[a][b];[a]scale={W // 4}:{H // 4}:force_original_aspect_ratio=increase,crop={W // 4}:{H // 4},boxblur=6:2,scale={W}:{H}[bg];"
-            f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p")
-    if ass:   # bare file name with cwd set to its folder, so odd characters in the path cannot break the filter
-        blur += f",ass={ass.name}"
+def _ffmpeg(src: str, start: float, end: float, out: Path, ass: Path | None, has_audio: bool,
+            pl: dict | None = None, info: dict | None = None) -> None:
+    ins = (pl or {}).get("insert")
+    if pl:   # treatment layout (reaction / conversation / story / blur-fill) with its headline and captions
+        vf = treatments.filter_graph(pl, info["w"], info["h"], ass.name if ass else None, bool(ins))
+    else:
+        vf = (f"[0:v]split[a][b];[a]scale={W // 4}:{H // 4}:force_original_aspect_ratio=increase,crop={W // 4}:{H // 4},boxblur=6:2,scale={W}:{H}[bg];"
+              f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p")
+        if ass:   # bare file name with cwd set to its folder, so odd characters in the path cannot break the filter
+            vf += f",ass={ass.name}"
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", str(Path(src).resolve()), "-t", f"{end - start:.2f}"]
+    n = 1
+    if ins:
+        cmd += ["-loop", "1", "-t", f"{end - start:.2f}", "-i", str(Path(ins[0]).resolve())]
+        n += 1
     if has_audio:
-        graph = blur + "[v];[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]"
+        graph = vf + "[v];[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]"
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-        graph = blur + "[v]"
-    cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]" if has_audio else "1:a", "-t", f"{end - start:.2f}",
+        graph = vf + "[v]"
+    cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]" if has_audio else f"{n}:a", "-t", f"{end - start:.2f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
             "-movflags", "+faststart", "-f", "mp4", str(out)]
     subprocess.run(cmd, check=True, cwd=out.parent, capture_output=True)

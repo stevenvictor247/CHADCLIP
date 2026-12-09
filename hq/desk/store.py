@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS desk_publish_jobs (
     render_id INTEGER NOT NULL,
     account_id INTEGER NOT NULL,
     job_id INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued',       -- queued, publishing, published, needs_steven, failed
+    status TEXT NOT NULL DEFAULT 'queued',       -- queued, publishing, processing, unknown (held until reconciled), published, needs_steven, failed
     publisher TEXT,                              -- metricool, postiz, tiktok_api, manual
     publisher_job_id TEXT,                       -- the publisher's own post id (check it before any retry)
     public_url TEXT,
