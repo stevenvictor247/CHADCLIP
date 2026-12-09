@@ -18,6 +18,13 @@ def spoken(tmp_path_factory):
     return make_spoken_fixture(d, seconds=70)
 
 
+def teardown_module(_):
+    # leave the shared test database as other test files expect (joined campaigns and queued tasks would leak into them)
+    db.init()
+    for table in ("tasks", "scout_inbox", "scout_seen", "campaigns"):
+        db.execute(f"DELETE FROM {table}")
+
+
 def transcriber_for(spoken):
     t = json.loads(Path(spoken["transcript_path"]).read_text())
     calls = []
@@ -131,6 +138,7 @@ def test_missing_rights_hold_and_other_jobs_move(spoken, tmp_path, monkeypatch):
 
 def test_join_is_not_permission_for_every_source_url():
     from hq import campaigns
+    db.init()
     cid = campaigns.propose({"name": "Join Test", "creator": "Someone"}, "https://x.example/c", ["https://youtu.be/aaa", "https://youtu.be/bbb"], "manual")
     campaigns.decide(cid, "join")
     assert not [c for c in campaigns.as_creators() if c["campaign_id"] == cid]
